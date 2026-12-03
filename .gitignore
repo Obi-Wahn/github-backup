@@ -2,10 +2,12 @@
 github-backup-*.zip
 github-backup.*/
 
-# Nextcloud-Synchronisation
+# Cloud-Synchronisation (Nextcloud/ownCloud, Dropbox)
 .sync_*.db*
 .owncloudsync.log*
 .nextcloudsync.log*
+.dropbox
+.dropbox.attr
 
 # Windows
 Thumbs.db
@@ -15,7 +17,7 @@ $RECYCLE.BIN/
 # macOS
 .DS_Store
 
-# Linux / KDE
+# Linux
 *~
 .directory
 

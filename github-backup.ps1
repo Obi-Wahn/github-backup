@@ -80,7 +80,7 @@ if (Test-Path $zip) {
 
 # --- Temporärer Arbeitsordner ---
 # Geklont wird in den Temp-Ordner, nicht in den Zielordner.
-# So muss z. B. Nextcloud nicht tausende Einzeldateien synchronisieren,
+# So muss z. B. ein Cloud-Sync-Client nicht tausende Einzeldateien synchronisieren,
 # sondern nur am Ende die fertige ZIP-Datei.
 $tmp  = Join-Path ([System.IO.Path]::GetTempPath()) ("github-backup-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $ziel = Join-Path $tmp $name
@@ -167,7 +167,7 @@ function Start-Backup {
     # --- Zippen ---
     # ZipFile statt Compress-Archive, weil Compress-Archive versteckte Ordner wie .git auslässt.
     # Die ZIP-Datei entsteht zuerst neben dem Temp-Ordner (eindeutiger Name) und wird
-    # danach in den Zielordner verschoben. So stört z. B. der Nextcloud-Client nicht,
+    # danach in den Zielordner verschoben. So stört z. B. ein Cloud-Sync-Client nicht,
     # während die Datei noch geschrieben wird.
     $tmpZip = "$tmp.zip"
     Write-Host "Erstelle ZIP-Datei ..."

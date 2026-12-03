@@ -11,10 +11,11 @@ Es gibt zwei gleichwertige Skripte:
 
 ## Voraussetzungen
 
-**Linux (Fedora):**
+**Linux:**
 
 ```bash
-sudo dnf install gh git zip unzip
+sudo dnf install gh git zip unzip      # Fedora/RHEL
+sudo apt install gh git zip unzip      # Debian/Ubuntu
 gh auth login
 ```
 
@@ -40,7 +41,7 @@ Das Skript im Ordner starten, in dem die ZIP-Datei landen soll:
 .\github-backup.ps1
 ```
 
-Ergebnis ist eine Datei wie `github-backup-2026-12-03_2140.zip` im aktuellen Ordner.
+Ergebnis ist eine Datei wie `github-backup-JJJJ-MM-TT_HHMM.zip` im aktuellen Ordner.
 
 ### Optionen
 
@@ -61,7 +62,7 @@ Ergebnis ist eine Datei wie `github-backup-2026-12-03_2140.zip` im aktuellen Ord
 1. Repo-Liste über `gh repo list` holen (bis zu 1000 Repos, darüber gibt es eine Warnung)
 2. Jedes Repo mit Git in einen temporären Ordner klonen – bei Verbindungsabbrüchen bis zu 3 Versuche
 3. ZIP-Datei im Temp-Ordner erstellen und auf Beschädigung prüfen
-4. Fertige ZIP-Datei in den Zielordner verschieben (Nextcloud & Co. sehen so nur die fertige Datei)
+4. Fertige ZIP-Datei in den Zielordner verschieben (Cloud-Sync-Clients sehen so nur die fertige Datei)
 5. Temp-Ordner aufräumen – auch bei Fehlern oder Abbruch mit Strg+C
 
 Geklont wird direkt mit Git; `gh` liefert nur die Zugangsdaten. Dadurch funktioniert das Skript auch dann, wenn `gh` selbst Git nicht findet (aufgetreten mit gh 2.106.0 unter Windows).
