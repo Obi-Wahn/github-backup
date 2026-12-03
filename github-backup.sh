@@ -56,7 +56,7 @@ if [[ -e "$ZIP" ]]; then
 fi
 
 # --- Temporärer Arbeitsordner ---
-# Standard: /var/tmp (auf der Festplatte; /tmp liegt bei Fedora im RAM).
+# Standard: /var/tmp (auf der Festplatte; /tmp liegt bei vielen Distributionen im RAM).
 # Über die Umgebungsvariable TMPDIR lässt sich ein anderer Ort wählen.
 # Wird am Ende oder bei Abbruch (Strg+C, Fehler) automatisch gelöscht.
 TMP="$(mktemp -d -p "${TMPDIR:-/var/tmp}" github-backup.XXXXXX)"
@@ -138,7 +138,7 @@ fi
 # --- Zippen ---
 # -y speichert symbolische Links als Links, statt ihnen zu folgen.
 # Die ZIP-Datei entsteht zuerst neben dem Temp-Ordner (eindeutiger Name) und wird
-# danach in den Zielordner verschoben. So stört z. B. der Nextcloud-Client nicht,
+# danach in den Zielordner verschoben. So stört z. B. ein Cloud-Sync-Client nicht,
 # während die Datei noch geschrieben wird.
 TMPZIP="$TMP.zip"
 echo "Erstelle ZIP-Datei ..."
