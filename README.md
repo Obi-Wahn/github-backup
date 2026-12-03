@@ -56,14 +56,15 @@ Ergebnis ist eine Datei wie `github-backup-JJJJ-MM-TT_HHMM.zip` im aktuellen Ord
 
 - Gesichert: Code, kompletter Versionsverlauf, alle Branches und Tags (auch private Repos)
 - **Nicht** gesichert: Issues, Pull Requests, Wikis, Release-Dateien, Repo-Einstellungen
+- **Nicht eigens** gesichert: Inhalte von Submodulen und Git-LFS-Dateien. Repos, die Submodule (`.gitmodules`) oder Git LFS (`filter=lfs` in `.gitattributes`) nutzen, werden beim Sichern und in der Zusammenfassung mit einem Hinweis angezeigt. Der Rückgabewert ändert sich dadurch nicht.
 
 ## Ablauf
 
 1. Repo-Liste über `gh repo list` holen (bis zu 1000 Repos, darüber gibt es eine Warnung)
 2. Jedes Repo mit Git in einen temporären Ordner klonen – bei Verbindungsabbrüchen bis zu 3 Versuche
-3. ZIP-Datei im Temp-Ordner erstellen und auf Beschädigung prüfen
-4. Fertige ZIP-Datei in den Zielordner verschieben (Cloud-Sync-Clients sehen so nur die fertige Datei)
-5. Temp-Ordner aufräumen – auch bei Fehlern oder Abbruch mit Strg+C
+3. ZIP-Datei im Temp-Ordner erstellen und auf Beschädigung prüfen (Linux: `unzip -t`; Windows: jede Datei vollständig entpacken und mit dem Original vergleichen)
+4. Fertige ZIP-Datei unter einem Zwischennamen (`….zip.partial`) in den Zielordner verschieben und dort umbenennen. So sehen Cloud-Sync-Clients nie eine halbe Datei unter dem endgültigen Namen, auch wenn Temp- und Zielordner auf verschiedenen Laufwerken liegen.
+5. Temp-Ordner und halb fertige ZIP-Dateien aufräumen – auch bei Fehlern oder Abbruch mit Strg+C. Nur eine fertige, geprüfte ZIP-Datei bleibt liegen, wenn das Verschieben scheitert; das Skript zeigt dann den Pfad an.
 
 Geklont wird direkt mit Git; `gh` liefert nur die Zugangsdaten. Dadurch funktioniert das Skript auch dann, wenn `gh` selbst Git nicht findet (aufgetreten mit gh 2.106.0 unter Windows).
 

@@ -1,5 +1,6 @@
 # Erzeugte Backups – gehören nicht ins Repo
 github-backup-*.zip
+github-backup-*.zip.partial
 github-backup.*/
 
 # Cloud-Synchronisation (Nextcloud/ownCloud, Dropbox)
