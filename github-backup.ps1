@@ -5,6 +5,8 @@ Sichert alle GitHub-Repositories in eine ZIP-Datei (Windows / PowerShell).
 .DESCRIPTION
 Gesichert wird der Code mit allen Branches und Tags.
 Issues, Pull Requests, Wikis und Release-Dateien sind NICHT enthalten.
+Inhalte von Submodulen und Git-LFS-Dateien werden nicht eigens gesichert;
+Repos, die so etwas nutzen, werden mit einem Hinweis angezeigt.
 
 Voraussetzungen: GitHub CLI (gh) und Git
   winget install --id GitHub.cli
@@ -26,6 +28,10 @@ Repos einer Organisation/eines anderen Nutzers
 .EXAMPLE
 .\github-backup.ps1 -NoGit
 Nur Dateien, ohne .git-Ordner (keine Historie)
+
+.NOTES
+Rückgabewerte: 0 = alles gesichert, 1 = Fehler (keine ZIP-Datei),
+2 = ZIP-Datei erstellt, aber einzelne Repos fehlgeschlagen
 #>
 
 param(
@@ -84,6 +90,13 @@ if (Test-Path $zip) {
 # sondern nur am Ende die fertige ZIP-Datei.
 $tmp  = Join-Path ([System.IO.Path]::GetTempPath()) ("github-backup-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $ziel = Join-Path $tmp $name
+# Die ZIP-Datei entsteht neben dem Temp-Ordner, damit sie bei einem gescheiterten
+# Verschieben nicht mit dem Temp-Ordner gelöscht wird.
+$tmpZip = "$tmp.zip"
+# Zwischenname im Zielordner, siehe "Verschieben" weiter unten.
+$partial = "$zip.partial"
+# Wird erst nach bestandener Prüfung gesetzt; vorher wird $tmpZip beim Aufräumen gelöscht.
+$zipGeprueft = $false
 New-Item -ItemType Directory -Path $ziel -Force | Out-Null
 
 function Start-Backup {
@@ -117,6 +130,7 @@ function Start-Backup {
     $env:GIT_TERMINAL_PROMPT = "0"   # nie nach Passwort fragen, sondern Fehler melden
     $ok = 0
     $fehler = @()
+    $hinweise = @()
     $i = 0
     foreach ($repo in $repos) {
         $i++
@@ -141,6 +155,21 @@ function Start-Backup {
             $groesse = "{0:N1} MB" -f ($bytes / 1MB)
             $zusatz = if ($versuch -gt 1) { ", im $versuch. Versuch" } else { "" }
             Write-Host "  ✓ gesichert ($groesse$zusatz)" -ForegroundColor Green
+            # Submodule und Git LFS werden nicht eigens gesichert. Damit dort nicht still
+            # Daten fehlen, gibt es einen Hinweis (ändert den Rückgabewert nicht).
+            # Geprüft wird der Stand des Standard-Branches.
+            if (Test-Path -LiteralPath (Join-Path $repoZiel ".gitmodules") -PathType Leaf) {
+                Write-Host "  ⚠ Hinweis: nutzt Submodule – deren Inhalte sind nicht in der Sicherung, nur die Verweise darauf." -ForegroundColor Yellow
+                $hinweise += "$repo (Submodule)"
+            }
+            $lfs = Get-ChildItem -LiteralPath $repoZiel -Recurse -Force -File -Filter ".gitattributes" -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName.Substring($repoZiel.Length) -notmatch '[\\/]\.git[\\/]' } |
+                Where-Object { Select-String -LiteralPath $_.FullName -Pattern "filter=lfs" -SimpleMatch -Quiet } |
+                Select-Object -First 1
+            if ($lfs) {
+                Write-Host "  ⚠ Hinweis: nutzt Git LFS – große Dateien sind möglicherweise nur als Verweise gesichert." -ForegroundColor Yellow
+                $hinweise += "$repo (Git LFS)"
+            }
         } else {
             $fehler += $repo
             Write-Host "  ✗ fehlgeschlagen nach 3 Versuchen" -ForegroundColor Red
@@ -169,7 +198,6 @@ function Start-Backup {
     # Die ZIP-Datei entsteht zuerst neben dem Temp-Ordner (eindeutiger Name) und wird
     # danach in den Zielordner verschoben. So stört z. B. ein Cloud-Sync-Client nicht,
     # während die Datei noch geschrieben wird.
-    $tmpZip = "$tmp.zip"
     Write-Host "Erstelle ZIP-Datei ..."
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     try {
@@ -177,36 +205,89 @@ function Start-Backup {
             $ziel, $tmpZip, [System.IO.Compression.CompressionLevel]::Optimal, $true)
     } catch {
         Write-Host "Fehler beim Erstellen der ZIP-Datei: $($_.Exception.Message)" -ForegroundColor Red
-        if (Test-Path -LiteralPath $tmpZip) { Remove-Item -LiteralPath $tmpZip -Force }
         return 1
     }
 
-    # --- ZIP-Datei prüfen: lesbar und alle Dateien enthalten? ---
+    # --- ZIP-Datei prüfen: jede Datei vollständig lesen und mit dem Original vergleichen ---
+    # .NET prüft beim Lesen die CRC32-Prüfsummen der Einträge erst ab .NET 11, also weder
+    # unter Windows PowerShell 5.1 noch unter den bisherigen Versionen von PowerShell 7.
+    # Deshalb wird jeder Eintrag vollständig entpackt und sein SHA-256-Wert mit der
+    # Originaldatei im Temp-Ordner verglichen. Das findet beschädigte Daten sowie fehlende
+    # und überzählige Dateien – mindestens so gründlich wie "unzip -t" unter Linux.
     Write-Host "Prüfe ZIP-Datei ..."
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $archiv = $null
     try {
-        $dateienOrdner = @(Get-ChildItem -LiteralPath $ziel -Recurse -Force -File).Count
-        $archiv = [System.IO.Compression.ZipFile]::OpenRead($tmpZip)
-        try {
-            $dateienZip = @($archiv.Entries | Where-Object { $_.Name -ne "" }).Count
-        } finally {
-            $archiv.Dispose()
+        # Ältere .NET-Versionen speichern in der ZIP-Datei teils "\" statt "/" als Trenner.
+        # Unter Windows darf "\" in Dateinamen nicht vorkommen, daher wird dort vereinheitlicht.
+        $windows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
+        $originale = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+        foreach ($datei in [System.IO.Directory]::EnumerateFiles($ziel, "*", [System.IO.SearchOption]::AllDirectories)) {
+            $schluessel = "$name/" + $datei.Substring($ziel.Length + 1)
+            if ($windows) { $schluessel = $schluessel.Replace('\', '/') }
+            $originale[$schluessel] = $datei
         }
-        if ($dateienZip -ne $dateienOrdner) {
-            throw "Die ZIP-Datei enthält $dateienZip statt $dateienOrdner Dateien."
+        $archiv = [System.IO.Compression.ZipFile]::OpenRead($tmpZip)
+        foreach ($eintrag in $archiv.Entries) {
+            if ($eintrag.Name -eq "") { continue }   # Eintrag für einen (leeren) Ordner
+            $schluessel = $eintrag.FullName
+            if ($windows) { $schluessel = $schluessel.Replace('\', '/') }
+            $original = $null
+            if (-not $originale.TryGetValue($schluessel, [ref]$original)) {
+                throw "Unerwarteter oder doppelter Eintrag: $schluessel"
+            }
+            [void]$originale.Remove($schluessel)
+            $strom = $eintrag.Open()
+            try { $hashZip = $sha.ComputeHash($strom) } finally { $strom.Dispose() }
+            $strom = [System.IO.File]::OpenRead($original)
+            try { $hashOriginal = $sha.ComputeHash($strom) } finally { $strom.Dispose() }
+            if ([System.BitConverter]::ToString($hashZip) -ne [System.BitConverter]::ToString($hashOriginal)) {
+                throw "Der Inhalt weicht vom Original ab: $schluessel"
+            }
+        }
+        if ($originale.Count -gt 0) {
+            throw "In der ZIP-Datei fehlen $($originale.Count) Dateien."
         }
     } catch {
         Write-Host "Fehler: Die ZIP-Datei ist fehlerhaft. $($_.Exception.Message)" -ForegroundColor Red
-        if (Test-Path -LiteralPath $tmpZip) { Remove-Item -LiteralPath $tmpZip -Force }
         return 1
+    } finally {
+        if ($archiv) { $archiv.Dispose() }
+        $sha.Dispose()
     }
+    $script:zipGeprueft = $true
 
+    # --- Verschieben ---
+    # Liegen Temp- und Zielordner auf verschiedenen Laufwerken, wird aus dem Verschieben
+    # ein Kopieren. Damit ein Cloud-Sync-Client nie eine halbe Datei unter dem endgültigen
+    # Namen sieht, wird zuerst unter einem Zwischennamen (.partial) in den Zielordner
+    # verschoben und erst dort – im selben Ordner, also in einem Schritt – umbenannt.
     Write-Host "Verschiebe nach $zip ..."
     try {
-        Move-Item -LiteralPath $tmpZip -Destination $zip -ErrorAction Stop
+        Move-Item -LiteralPath $tmpZip -Destination $partial -ErrorAction Stop
     } catch {
         Write-Host "Fehler beim Verschieben in den Zielordner: $($_.Exception.Message)" -ForegroundColor Red
-        Write-Host "Die fertige ZIP-Datei liegt noch hier: $tmpZip" -ForegroundColor Yellow
+        if (Test-Path -LiteralPath $tmpZip) {
+            # Halb kopierten Zwischennamen entfernen; die ZIP-Datei im Temp-Bereich ist vollständig.
+            if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue }
+            Write-Host "Die fertige ZIP-Datei liegt noch hier: $tmpZip" -ForegroundColor Yellow
+        } else {
+            Write-Host "Die fertige ZIP-Datei liegt hier: $partial" -ForegroundColor Yellow
+        }
         Write-Host "Mögliche Ursache: Der Ransomware-Schutz von Windows (überwachter Ordnerzugriff) blockiert PowerShell."
+        return 1
+    }
+    try {
+        Rename-Item -LiteralPath $partial -NewName (Split-Path -Leaf $zip) -ErrorAction Stop
+    } catch {
+        Write-Host "Fehler beim Umbenennen im Zielordner: $($_.Exception.Message)" -ForegroundColor Red
+        # Die fertige ZIP-Datei nicht löschen: zurück in den Temp-Bereich, sonst liegen lassen.
+        try {
+            Move-Item -LiteralPath $partial -Destination $tmpZip -ErrorAction Stop
+            Write-Host "Die fertige ZIP-Datei liegt noch hier: $tmpZip" -ForegroundColor Yellow
+        } catch {
+            Write-Host "Die fertige ZIP-Datei liegt hier: $partial" -ForegroundColor Yellow
+        }
         return 1
     }
 
@@ -214,6 +295,10 @@ function Start-Backup {
     $groesse = "{0:N1} MB" -f ((Get-Item $zip).Length / 1MB)
     Write-Host ""
     Write-Host "Fertig: $ok von $anzahl Repositories gesichert in $zip ($groesse)" -ForegroundColor Green
+    if ($hinweise.Count -gt 0) {
+        Write-Host "Hinweis – möglicherweise unvollständig (Submodule/Git LFS werden nicht eigens gesichert):" -ForegroundColor Yellow
+        $hinweise | ForEach-Object { Write-Host "  - $_" }
+    }
     if ($fehler.Count -gt 0) {
         Write-Host "Fehlgeschlagen:" -ForegroundColor Yellow
         $fehler | ForEach-Object { Write-Host "  - $_" }
@@ -229,5 +314,16 @@ try {
 finally {
     # Temp-Ordner immer aufräumen – auch bei Fehlern oder Abbruch mit Strg+C.
     if (Test-Path $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    # Eine halbe oder ungeprüfte ZIP-Datei (Abbruch beim Erstellen oder Prüfen) wird
+    # gelöscht. Eine fertige, geprüfte ZIP-Datei bleibt dagegen liegen, wenn das
+    # Verschieben scheitert – der Pfad wird dann angezeigt.
+    if (-not $zipGeprueft -and (Test-Path -LiteralPath $tmpZip)) {
+        Remove-Item -LiteralPath $tmpZip -Force -ErrorAction SilentlyContinue
+    }
+    # Ein halb kopierter Zwischenname im Zielordner wird nur entfernt, solange die
+    # ZIP-Datei im Temp-Bereich noch vollständig vorhanden ist.
+    if ((Test-Path -LiteralPath $partial) -and (Test-Path -LiteralPath $tmpZip)) {
+        Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue
+    }
 }
 exit $exitCode
