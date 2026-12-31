@@ -1,6 +1,6 @@
 # github-backup
 
-Sichert alle eigenen GitHub-Repositories in eine einzige ZIP-Datei – mit kompletter Git-Historie, allen Branches und Tags.
+Sichert alle eigenen GitHub-Repositories in eine einzige ZIP-Datei – mit kompletter Git-Historie, allen Branches und Tags. Gibt es Releases, landen die Dateien des jeweils neuesten Releases in einer zweiten ZIP-Datei.
 
 Es gibt zwei gleichwertige Skripte:
 
@@ -31,7 +31,7 @@ Falls man noch nicht angemeldet ist, startet das Skript `gh auth login` auch sel
 
 ## Benutzung
 
-Das Skript im Ordner starten, in dem die ZIP-Datei landen soll:
+Das Skript im Ordner starten, in dem die ZIP-Dateien landen sollen:
 
 ```bash
 ./github-backup.sh
@@ -41,7 +41,12 @@ Das Skript im Ordner starten, in dem die ZIP-Datei landen soll:
 .\github-backup.ps1
 ```
 
-Ergebnis ist eine Datei wie `github-backup-JJJJ-MM-TT_HHMM.zip` im aktuellen Ordner.
+Ergebnis sind bis zu zwei Dateien im aktuellen Ordner:
+
+| Datei | Inhalt |
+| --- | --- |
+| `github-backup-JJJJ-MM-TT_HHMM.zip` | alle Repos |
+| `github-backup-JJJJ-MM-TT_HHMM-releases.zip` | je Repo ein Ordner mit dem neuesten Release: `Release-Notizen.md` und die angehängten Dateien im Unterordner `Dateien`. Entsteht nur, wenn mindestens ein Repo einen Release hat. |
 
 ### Optionen
 
@@ -49,13 +54,15 @@ Ergebnis ist eine Datei wie `github-backup-JJJJ-MM-TT_HHMM.zip` im aktuellen Ord
 | --- | --- | --- |
 | `--no-forks` | `-NoForks` | Forks fremder Projekte weglassen |
 | `--no-git` | `-NoGit` | nur Dateien, ohne `.git`-Ordner (kein Versionsverlauf, kleinere ZIP) |
+| `--no-releases` | `-NoReleases` | keine Releases sichern (spart Zeit und Platz bei großen Release-Dateien) |
 | `--owner NAME` | `-Owner NAME` | Repos einer Organisation oder eines anderen Kontos sichern |
 | `--help` | `Get-Help .\github-backup.ps1` | Hilfe anzeigen |
 
 ## Was gesichert wird
 
 - Gesichert: Code, kompletter Versionsverlauf, alle Branches und Tags (auch private Repos)
-- **Nicht** gesichert: Issues, Pull Requests, Wikis, Release-Dateien, Repo-Einstellungen
+- Gesichert: der neueste Release je Repo (der auf GitHub als „Latest“ markierte) mit Notizen und angehängten Dateien. Den Quellcode dazu enthält bereits die Git-Historie.
+- **Nicht** gesichert: Issues, Pull Requests, Wikis, ältere Releases, Entwürfe und Vorabversionen (Pre-Releases), Repo-Einstellungen
 - **Nicht eigens** gesichert: Inhalte von Submodulen und Git-LFS-Dateien. Repos, die Submodule (`.gitmodules`) oder Git LFS (`filter=lfs` in `.gitattributes`) nutzen, werden beim Sichern und in der Zusammenfassung mit einem Hinweis angezeigt. Der Rückgabewert ändert sich dadurch nicht.
 
 ## Ablauf
@@ -64,7 +71,8 @@ Ergebnis ist eine Datei wie `github-backup-JJJJ-MM-TT_HHMM.zip` im aktuellen Ord
 2. Jedes Repo mit Git in einen temporären Ordner klonen – bei Verbindungsabbrüchen bis zu 3 Versuche
 3. ZIP-Datei im Temp-Ordner erstellen und auf Beschädigung prüfen (Linux: `unzip -t`; Windows: jede Datei vollständig entpacken und mit dem Original vergleichen)
 4. Fertige ZIP-Datei unter einem Zwischennamen (`….zip.partial`) in den Zielordner verschieben und dort umbenennen. So sehen Cloud-Sync-Clients nie eine halbe Datei unter dem endgültigen Namen, auch wenn Temp- und Zielordner auf verschiedenen Laufwerken liegen.
-5. Temp-Ordner und halb fertige ZIP-Dateien aufräumen – auch bei Fehlern oder Abbruch mit Strg+C. Nur eine fertige, geprüfte ZIP-Datei bleibt liegen, wenn das Verschieben scheitert; das Skript zeigt dann den Pfad an.
+5. Danach die neuesten Releases laden (ebenfalls bis zu 3 Versuche) und wie in Schritt 3 und 4 als eigene ZIP-Datei ablegen. Die ZIP-Datei mit den Repos ist zu diesem Zeitpunkt schon fertig; Fehler bei den Releases betreffen sie nicht.
+6. Temp-Ordner und halb fertige ZIP-Dateien aufräumen – auch bei Fehlern oder Abbruch mit Strg+C. Nur eine fertige, geprüfte ZIP-Datei bleibt liegen, wenn das Verschieben scheitert; das Skript zeigt dann den Pfad an.
 
 Geklont wird direkt mit Git; `gh` liefert nur die Zugangsdaten. Dadurch funktioniert das Skript auch dann, wenn `gh` selbst Git nicht findet (aufgetreten mit gh 2.106.0 unter Windows).
 
@@ -74,7 +82,7 @@ Geklont wird direkt mit Git; `gh` liefert nur die Zugangsdaten. Dadurch funktion
 | --- | --- |
 | 0 | alles gesichert |
 | 1 | Fehler, keine ZIP-Datei erstellt |
-| 2 | ZIP-Datei erstellt, aber einzelne Repos fehlgeschlagen |
+| 2 | ZIP-Datei mit den Repos erstellt, aber einzelne Repos oder Releases fehlgeschlagen |
 
 ## Bekannte Stolperfallen unter Windows
 
